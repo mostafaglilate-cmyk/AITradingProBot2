@@ -1,97 +1,26 @@
 import os
-import time
-import json
-import urllib.request
-import urllib.parse
+import requests
+import pandas as pd
 
-TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+TOKEN = os.getenv("BOT_TOKEN")
 
-if not TOKEN:
-    raise RuntimeError("BOT_TOKEN is missing")
+def analyze(prices):
+    df = pd.DataFrame(prices)
+    df["EMA9"] = df["close"].ewm(span=9).mean()
+    df["EMA21"] = df["close"].ewm(span=21).mean()
 
-API = f"https://api.telegram.org/bot{TOKEN}/"
+    delta = df["close"].diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = -delta.clip(upper=0).rolling(14).mean()
+    rs = gain / loss
+    df["RSI"] = 100 - (100 / (1 + rs))
 
+    last = df.iloc[-1]
 
-def telegram(method, data=None):
-    payload = urllib.parse.urlencode(data or {}).encode()
-    request = urllib.request.Request(
-        API + method,
-        data=payload
-    )
+    if last["EMA9"] > last["EMA21"] and last["RSI"] > 50:
+        return "📈 صعود"
+    elif last["EMA9"] < last["EMA21"] and last["RSI"] < 50:
+        return "📉 هبوط"
+    return "⏳ لا توجد إشارة واضحة"
 
-    with urllib.request.urlopen(request, timeout=40) as response:
-        result = json.loads(response.read())
-
-    if not result.get("ok"):
-        raise RuntimeError(str(result))
-
-    return result
-
-
-def send_message(chat_id, text):
-    telegram("sendMessage", {
-        "chat_id": chat_id,
-        "text": text
-    })
-
-
-def main():
-    offset = 0
-
-    print("AI Trading Pro Bot is running")
-
-    while True:
-        try:
-            result = telegram("getUpdates", {
-                "offset": offset,
-                "timeout": 25
-            })
-
-            for update in result.get("result", []):
-                offset = update["update_id"] + 1
-
-                message = update.get("message", {})
-                chat_id = message.get("chat", {}).get("id")
-                text = message.get("text", "").strip()
-
-                if not chat_id:
-                    continue
-
-                if text == "/start":
-                    send_message(
-                        chat_id,
-                        "Welcome to AI Trading Pro Bot!\n\n"
-                        "Commands:\n"
-                        "/start - Start bot\n"
-                        "/help - Help\n"
-                        "/signal - Signal status\n"
-                        "/status - Bot status"
-                    )
-
-                elif text == "/help":
-                    send_message(
-                        chat_id,
-                        "AI Trading Pro Bot\n"
-                        "Use /signal to check signal availability."
-                    )
-
-                elif text == "/signal":
-                    send_message(
-                        chat_id,
-                        "No verified live trading signal is available yet.\n"
-                        "Please do not open a trade based on an unverified signal."
-                    )
-
-                elif text == "/status":
-                    send_message(
-                        chat_id,
-                        "Bot is online and responding."
-                    )
-
-        except Exception as error:
-            print("Error:", error)
-            time.sleep(5)
-
-
-if __name__ == "__main__":
-    main()
+print("Bot analysis ready")
